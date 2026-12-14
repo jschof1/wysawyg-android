@@ -17,9 +17,8 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.ImageButton
@@ -61,6 +60,11 @@ class OverlayService : Service() {
     private var editorVisible = false
     private var keyboardBounds = Rect()
     private var movedByUser = false
+    private var userX = 0
+    private var userY = 0
+    private var overlayDragging = false
+    private var lastScreenWidth = 0
+    private var lastAvailableHeight = 0
     private var destroyed = false
     private var recoveryIndex = 0
     private var recoveryAction = false
@@ -170,7 +174,7 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Restarts can expose pending audio, but never reacquire a microphone automatically.
-        showForeground(state == RecordingPhase.CAPTURING || audioRecorder.recording)
+        showForeground(state == RecordingPhase.CAPTURING || (state == RecordingPhase.STARTING && pendingAudio != null) || audioRecorder.recording)
         val matchesSession = intent?.getStringExtra("sessionId") == session.id
         when (intent?.action) {
             STOP -> if (matchesSession) stopAndTranscribe()
@@ -206,6 +210,7 @@ class OverlayService : Service() {
         ServiceCompat.startForeground(this, 1, NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Speakeasy dictation")
             .setContentText(when (state) {
+                RecordingPhase.STARTING -> "Preparing microphone…"
                 RecordingPhase.CAPTURING -> "Recording continues across screens. Tap Stop to transcribe."
                 RecordingPhase.TRANSCRIBING -> "Transcribing; captured audio is kept until text is saved."
                 RecordingPhase.INTERRUPTED -> session.message
@@ -214,7 +219,7 @@ class OverlayService : Service() {
             .setSmallIcon(R.drawable.ic_dictation_mic)
             .setContentIntent(open).setOngoing(true)
             .apply {
-                if (recording) addAction(0, "Stop", stop)
+                if (recording && state == RecordingPhase.CAPTURING) addAction(0, "Stop", stop)
                 else if (state == RecordingPhase.IDLE) addAction(0, "Pause new recordings", stop)
                 if (state == RecordingPhase.INTERRUPTED) addAction(0, "Recover", open)
             }.build(), type)
@@ -239,9 +244,10 @@ class OverlayService : Service() {
     private fun refreshSurface() {
         if (destroyed) return
         // Only live recording follows you across screens; everything else waits for a text box.
-        if (Settings.canDrawOverlays(this) && (session.showsWithoutEditor ||
-            (editorVisible && isEnabled(this) && PrivacyConsent.hasAccessibility(this)))) showBubble()
-        else hideBubble()
+        val shouldShow = Settings.canDrawOverlays(this) && (session.showsWithoutEditor ||
+            (editorVisible && isEnabled(this) && PrivacyConsent.hasAccessibility(this)))
+        if (shouldShow) showBubble()
+        else if (!overlayDragging) hideBubble()
     }
 
     private fun setSession(value: RecordingSession) {
@@ -251,7 +257,7 @@ class OverlayService : Service() {
         }
         session = value
         RecordingSessions.update(value)
-        showForeground(state == RecordingPhase.CAPTURING || audioRecorder.recording)
+        showForeground(state == RecordingPhase.CAPTURING || (state == RecordingPhase.STARTING && pendingAudio != null) || audioRecorder.recording)
         refreshSurface()
     }
 
@@ -262,9 +268,16 @@ class OverlayService : Service() {
         }
         try {
             val content = LayoutInflater.from(this).inflate(R.layout.overlay_button, null)
-            bubble = ScrollView(this).apply {
-                isFocusable = false
-                isFillViewport = false
+            bubble = DraggableOverlayContainer(
+                context = this,
+                currentPosition = { parameters.x to parameters.y },
+                onDragStart = { overlayDragging = true },
+                onDragMove = { targetX, targetY -> moveBubble(targetX, targetY) },
+                onDragEnd = {
+                    overlayDragging = false
+                    refreshSurface()
+                }
+            ).apply {
                 addView(content)
             }
             renderState(updateLayout = false)
@@ -299,9 +312,6 @@ class OverlayService : Service() {
                         else -> false
                     }
                 }
-                makeDraggable(this) {
-                    (state == RecordingPhase.IDLE || state == RecordingPhase.CAPTURING && indicator == RecordingIndicator.MINIMAL) && !recoveryVisible
-                }
             }
             view<Button>(R.id.retryAudio)?.setOnClickListener { retryAudio() }
             view<Button>(R.id.discardAudio)?.setOnClickListener {
@@ -324,9 +334,6 @@ class OverlayService : Service() {
                 setOnClickListener { stopAndTranscribe() }
                 setOnLongClickListener { if (state == RecordingPhase.CAPTURING) stopAndKeep(); true }
             }
-            view<View>(R.id.compactPanel)?.let { makeDraggable(it) }
-            view<View>(R.id.recordingGrip)?.let { makeDraggable(it) }
-            view<View>(R.id.recoveryGrip)?.let { makeDraggable(it) }
             view<Button>(R.id.copyRecovery)?.setOnClickListener {
                 selectedRecovery()?.let { item ->
                     toast(if (Recoveries.copy(this, item)) "Copied. Transcript kept for recovery."
@@ -355,36 +362,100 @@ class OverlayService : Service() {
 
     private val audioPanelVisible: Boolean get() = state == RecordingPhase.INTERRUPTED && !audioCollapsed
 
+    private fun currentViewport(): OverlayBounds.Viewport {
+        val screenWidth: Int
+        val screenHeight: Int
+        val statusBar: Int
+        val navBar: Int
+        if (Build.VERSION.SDK_INT >= 30) {
+            val metrics = windowManager.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            screenWidth = (metrics.bounds.width() - insets.left - insets.right).coerceAtLeast(1)
+            screenHeight = metrics.bounds.height()
+            statusBar = insets.top
+            navBar = insets.bottom
+        } else {
+            val screen = resources.displayMetrics
+            val statusBarId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            screenWidth = screen.widthPixels
+            screenHeight = screen.heightPixels
+            statusBar = if (statusBarId != 0) resources.getDimensionPixelSize(statusBarId) else dp(24)
+            navBar = dp(48)
+        }
+        return OverlayBounds.Viewport(
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            statusBarHeight = statusBar,
+            navBarHeight = navBar,
+            editorVisible = editorVisible,
+            keyboardTop = keyboardBounds.top,
+            keyboardBottom = keyboardBounds.bottom,
+            bottomMargin = dp(12),
+            minKeyboardHeight = dp(80),
+            minVisibleHeight = dp(160)
+        )
+    }
+
     private fun layoutPanel(update: Boolean = true) {
         val panel = bubble ?: return
         val oldBounds = listOf(parameters.x, parameters.y, parameters.width, parameters.height)
-        val screen = resources.displayMetrics
-        val statusBarId = resources.getIdentifier("status_bar_height", "dimen", "android")
-        val statusBar = if (statusBarId != 0) resources.getDimensionPixelSize(statusBarId) else dp(24)
-        val bottom = if (editorVisible && keyboardBounds.top > statusBar) keyboardBounds.top else screen.heightPixels - dp(48)
-        val available = (bottom - statusBar - dp(12)).coerceAtLeast(1)
+        val viewport = currentViewport()
+        val available = OverlayBounds.availableHeight(viewport)
+        lastScreenWidth = viewport.screenWidth
+        lastAvailableHeight = available
         val width = when {
             state == RecordingPhase.CAPTURING && indicator == RecordingIndicator.MINIMAL -> 64
             state == RecordingPhase.CAPTURING && indicator == RecordingIndicator.COMPACT -> 236
             state == RecordingPhase.CAPTURING || audioPanelVisible || recoveryVisible -> 320
             else -> 64 // 56dp bubble plus its 4dp padding on each side
         }
-        parameters.width = dp(width).coerceAtMost(screen.widthPixels - dp(24))
+        parameters.width = dp(width).coerceAtMost((viewport.screenWidth - dp(24)).coerceAtLeast(1))
         panel.measure(View.MeasureSpec.makeMeasureSpec(parameters.width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(available, View.MeasureSpec.AT_MOST))
         parameters.height = panel.measuredHeight.coerceAtLeast(1)
-        if (!movedByUser) {
-            parameters.x = screen.widthPixels - parameters.width - dp(16)
-            parameters.y = available - parameters.height
-        }
-        parameters.x = parameters.x.coerceIn(0, (screen.widthPixels - parameters.width).coerceAtLeast(0))
-        parameters.y = parameters.y.coerceIn(0, (available - parameters.height).coerceAtLeast(0))
+        val placement = OverlayBounds.place(
+            viewport = viewport,
+            panelWidth = parameters.width,
+            panelHeight = parameters.height,
+            movedByUser = movedByUser,
+            preferredX = userX,
+            preferredY = userY,
+            defaultEndMargin = dp(16)
+        )
+        parameters.x = placement.x
+        parameters.y = placement.y
         if (update && oldBounds != listOf(parameters.x, parameters.y, parameters.width, parameters.height)) {
+            windowManager.updateViewLayout(panel, parameters)
+            (panel as? DraggableOverlayContainer)?.updateSystemGestureExclusion()
+        }
+    }
+
+    private fun moveBubble(targetX: Int, targetY: Int) {
+        val panel = bubble ?: return
+        val screenWidth = if (lastScreenWidth > 0) lastScreenWidth else currentViewport().screenWidth
+        val available = if (lastAvailableHeight > 0) lastAvailableHeight else OverlayBounds.availableHeight(currentViewport())
+        val (clampedX, clampedY) = OverlayBounds.clamp(
+            x = targetX,
+            y = targetY,
+            screenWidth = screenWidth,
+            availableHeight = available,
+            panelWidth = parameters.width,
+            panelHeight = parameters.height
+        )
+        movedByUser = true
+        userX = clampedX
+        userY = clampedY
+        if (parameters.x != clampedX || parameters.y != clampedY) {
+            parameters.x = clampedX
+            parameters.y = clampedY
             windowManager.updateViewLayout(panel, parameters)
         }
     }
 
     private fun hideBubble() {
+        overlayDragging = false
         bubble?.let { runCatching { windowManager.removeView(it) } }
         bubble = null
     }
@@ -500,13 +571,13 @@ class OverlayService : Service() {
                 if (requested != null) check(requested.isValid()) { "Tap a non-password text box before dictating." }
                 destination = selected?.takeIf { it.isValid() }
                 pendingAudio = audioStore.create()
-                startedAt = SystemClock.elapsedRealtime()
-                // Promote before acquiring AudioRecord; applies equally to the optional IME.
-                session = RecordingSession(RecordingPhase.CAPTURING, pendingAudio!!.id, startedAt)
+                // Promote to microphone foreground service before acquiring Bluetooth routing and AudioRecord.
+                session = RecordingSession(RecordingPhase.STARTING, pendingAudio!!.id)
                 showForeground(recording = true)
-                audioRecorder.start(audioStore, pendingAudio!!)
+                withContext(Dispatchers.IO) { audioRecorder.start(audioStore, pendingAudio!!) }
+                startedAt = SystemClock.elapsedRealtime()
                 indicator = RecordingIndicator.load(getSharedPreferences(MainActivity.PREFS_NAME, Context.MODE_PRIVATE))
-                setSession(session)
+                setSession(RecordingSession(RecordingPhase.CAPTURING, pendingAudio!!.id, startedAt))
                 meter = scope.launch {
                     while (isActive && state == RecordingPhase.CAPTURING) {
                         if (!audioRecorder.recording) {
@@ -764,45 +835,6 @@ class OverlayService : Service() {
                 recoveryAction = false
                 operation = null
                 if (!destroyed) refreshSurface()
-            }
-        }
-    }
-
-    private fun makeDraggable(view: View, enabled: () -> Boolean = { true }) {
-        var x = 0
-        var y = 0
-        var downX = 0f
-        var downY = 0f
-        var dragging = false
-        val slop = ViewConfiguration.get(this).scaledTouchSlop
-        view.isClickable = true
-        view.setOnTouchListener { _, event ->
-            if (!enabled()) return@setOnTouchListener false
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    view.parent.requestDisallowInterceptTouchEvent(true)
-                    x = parameters.x; y = parameters.y
-                    downX = event.rawX; downY = event.rawY
-                    dragging = false
-                    false
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    if (kotlin.math.abs(dx) > slop || kotlin.math.abs(dy) > slop) dragging = true
-                    if (dragging) {
-                        view.cancelLongPress()
-                        view.isPressed = false
-                        movedByUser = true
-                        parameters.x = x + dx.toInt()
-                        parameters.y = y + dy.toInt()
-                        layoutPanel()
-                    }
-                    dragging
-                }
-                MotionEvent.ACTION_UP -> if (dragging) { view.isPressed = false; true } else false
-                MotionEvent.ACTION_CANCEL -> { view.isPressed = false; false }
-                else -> false
             }
         }
     }
