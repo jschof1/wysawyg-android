@@ -1,7 +1,8 @@
 # Recruit the first Speakeasy testers
 
-Status recorded on 29 October 2026: Jack needs to recruit testers; no confirmed
-roster or qualifying Play opt-ins have been verified. The last account check
+Status recorded on 29 October 2026: one interested person has been recorded
+privately; device suitability and qualifying Play opt-ins remain unverified.
+The last account check
 showed Google's identity review pending, phone verification locked and app
 creation disabled. No Play test link exists. An expression of interest is not
 a Play opt-in and does not start a tester's qualifying period.
@@ -160,10 +161,28 @@ Send these with the verified joining instructions after approval:
 Follow-up reminders are drafts until Jack approves their actual recipients,
 route and complete wording. Do not create automatic sends from this plan.
 
-Jack and the owning release thread should check the post and Reddit DMs manually
-on 30 October 2026, or when Google approves the account if that happens sooner.
-Record willing testers privately and prepare exact replies for approval. No
-automatic monitor, scheduled check or follow-up message has been created.
+Jack requested ongoing monitoring on 29 October 2026. The enabled T3 task
+"Check Speakeasy tester replies" checks daily at 10:00 and reports in the owning
+conversation. The scheduler returned its first run as 30 October 2026 at
+10:00 UTC, which is UK local time on that date. The task has been saved; no
+scheduled run had completed when it was created.
+
+The check covers the recruitment post, notifications, chats, message requests
+and private messages where accessible. The first manual check on 29 October
+found one interested person in chat requests and no comments on the post. The
+person raised the download size as a concern; phone model and Android version
+are still needed. Interest is not enrollment in a Play test.
+
+Coverage was partial: chats and requests were readable, but opening notifications
+redirected to Reddit sign-in. Notifications and private messages were not fully
+checked. Future checks must report any access gap rather than claim no new
+messages. Read only conversations relevant to Speakeasy and avoid unrelated
+personal history.
+
+Keep the schedule receipt, check coverage, deduplication state and tester details
+in the private release folder. Prepare each complete reply for Jack's approval
+before sending. The monitor sends no replies, reposts or follow-up messages.
+No request was accepted and no message was sent during the first check.
 
 ## Evidence needed before applying for production
 

@@ -15,8 +15,11 @@ while account review is pending. Aim for about 20 willing testers; Google's
 minimum remains 12 qualifying testers. Jack selected public Android testing
 communities. He approved the first post for r/AndroidClosedTesting, and it is
 [published](https://www.reddit.com/r/AndroidClosedTesting/comments/1xilzfy/looking_for_android_testers_for_speakeasy/).
-Its full text was verified while signed out on 29 October 2026. No confirmed
-tester roster or Play opt-ins have been verified, and no test start date is claimed.
+Its full text was verified while signed out on 29 October 2026. One person has
+expressed interest privately; device suitability and Play opt-ins remain
+unverified. Daily Reddit checks are scheduled, with the first run on 30 October
+at 10:00 UTC. The first check had a sign-in gap for notifications and private
+messages. No test start date is claimed.
 
 ## Start the test
 

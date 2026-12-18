@@ -187,7 +187,10 @@ period or production eligibility is claimed until the Console confirms it.
 Jack needs to recruit testers and has selected public Android testing communities.
 The [recruitment plan](tester-recruitment.md) records the first approved
 r/AndroidClosedTesting post, enrollment steps and feedback instructions. The post
-is publicly visible; tester recruitment and Play opt-ins remain unverified.
+was verified publicly visible on 29 October. One person has expressed interest;
+device suitability and Play opt-ins remain unverified. Daily Reddit checks are
+scheduled from 30 October at 10:00 UTC, with replies drafted for Jack's approval.
+The recruitment plan records the first check's sign-in gap.
 
 ## References
 
